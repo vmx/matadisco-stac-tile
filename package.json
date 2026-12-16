@@ -1,0 +1,11 @@
+{
+  "devDependencies": {
+    "@dasl/atile": "^3.2.0",
+    "@dasl/tile-server": "^4.5.0",
+    "serve": "^14.2.8",
+    "vite": "^8.4.4"
+  },
+  "dependencies": {
+    "@dasl/tile-loader": "^5.2.0"
+  }
+}
