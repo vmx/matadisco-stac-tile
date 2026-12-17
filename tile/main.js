@@ -15,6 +15,8 @@
 // Everything in the payload is untrusted: it is only ever put in the page as
 // text, and only http(s) URLs become links.
 
+import * as world from './world.js';
+
 const card = document.getElementById('card');
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -138,14 +140,46 @@ function footprintRings (item) {
   return [];
 }
 
-function niceStep (span) {
-  const raw = span / 3;
-  const mag = 10 ** Math.floor(Math.log10(raw));
-  return [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+// Equal Earth (Šavrič, Patterson, Jenny 2018), scaled as the world map in
+// world.js is: the equator spans x = -180…180, and y grows southwards.
+const EE = { A1: 1.340264, A2: -0.081106, A3: 0.000893, A4: 0.003796 };
+const EE_SCALE = 180 / (2 * Math.sqrt(3) * Math.PI / (3 * EE.A1));
+const MAP = { x: -180, y: -87.6091, width: 360, height: 175.218 };
+
+function project (lon, lat) {
+  const { A1, A2, A3, A4 } = EE;
+  const theta = Math.asin(Math.sqrt(3) / 2 * Math.sin(lat * Math.PI / 180));
+  const t2 = theta * theta;
+  const t6 = t2 * t2 * t2;
+  const x = 2 * Math.sqrt(3) * (lon * Math.PI / 180) * Math.cos(theta) /
+    (3 * (9 * A4 * t6 * t2 + 7 * A3 * t6 + 3 * A2 * t2 + A1));
+  const y = theta * (A1 + A2 * t2 + A3 * t6 + A4 * t6 * t2);
+  return [x * EE_SCALE, -y * EE_SCALE];
 }
 
-// Footprint: the geometry projected equirectangularly (scaled by the cosine
-// of its latitude so it is not stretched), with a graticule for scale.
+// The latitude whose parallel is at y (parallels are straight in Equal Earth).
+function latitudeAt (y) {
+  let [lo, hi] = [-90, 90];
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (project(0, mid)[1] > y) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+function pathFrom (points) {
+  return 'M' + points.map(([x, y]) => `${round(x, 4)},${round(y, 4)}`).join('L');
+}
+
+function graticuleStep (size) {
+  if (size >= 120) return 30;
+  if (size >= 60) return 15;
+  if (size >= 30) return 10;
+  return 5;
+}
+
+// Footprint: the geometry on the Equal Earth world map of world.js, zoomed
+// to show where it is, with parallels and meridians for scale.
 function renderFootprint (item) {
   const rings = footprintRings(item);
   if (rings.length === 0) return null;
@@ -155,43 +189,66 @@ function renderFootprint (item) {
     w = Math.min(w, x); e = Math.max(e, x);
     s = Math.min(s, y); n = Math.max(n, y);
   }
-  const k = Math.cos(((s + n) / 2) * Math.PI / 180) || 1;
-  const size = 200;
-  const pad = 26;
-  const spanX = Math.max((e - w) * k, 1e-6);
-  const spanY = Math.max(n - s, 1e-6);
-  const scale = (size - 2 * pad) / Math.max(spanX, spanY);
-  const offX = (size - spanX * scale) / 2;
-  const offY = (size - spanY * scale) / 2;
-  const px = (lon) => offX + (lon - w) * k * scale;
-  const py = (lat) => size - offY - (lat - s) * scale;
-
-  const svg = svgEl('svg', { viewBox: `0 0 ${size} ${size}`, role: 'img', 'aria-label': 'Footprint' });
-
-  // Graticule, over the whole visible area.
-  const lonMin = w - offX / (k * scale);
-  const lonMax = w + (size - offX) / (k * scale);
-  const latMin = s - offY / scale;
-  const latMax = s + (size - offY) / scale;
-  const step = niceStep(Math.max(lonMax - lonMin, latMax - latMin));
-  const digits = Math.max(0, -Math.floor(Math.log10(step)));
-  for (let lon = Math.ceil(lonMin / step) * step; lon <= lonMax; lon += step) {
-    const x = px(lon);
-    svg.append(svgEl('line', { class: 'graticule', x1: x, y1: 0, x2: x, y2: size }));
-    const t = svgEl('text', { x: x + 2, y: size - 3 });
-    t.textContent = `${round(lon, digits)}°`;
-    svg.append(t);
-  }
-  for (let lat = Math.ceil(latMin / step) * step; lat <= latMax; lat += step) {
-    const y = py(lat);
-    svg.append(svgEl('line', { class: 'graticule', x1: 0, y1: y, x2: size, y2: y }));
-    const t = svgEl('text', { x: 2, y: y - 2 });
-    t.textContent = `${round(lat, digits)}°`;
-    svg.append(t);
+  const projected = rings.map((ring) => ring.map(([lon, lat]) => project(lon, lat)));
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of projected.flat()) {
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y); y1 = Math.max(y1, y);
   }
 
-  const d = rings.map((ring) => 'M' + ring.map(([x, y]) => `${round(px(x), 2)},${round(py(y), 2)}`).join('L') + 'Z').join('');
-  svg.append(svgEl('path', { class: 'footprint', d, 'fill-rule': 'evenodd' }));
+  // A square view around the footprint: six times its size, from a region
+  // (24 units, some 2,500 km) up to the height of the whole map.
+  const extent = Math.max(x1 - x0, y1 - y0);
+  const size = Math.min(Math.max(extent * 6, 24), MAP.height);
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  const vx = clamp((x0 + x1) / 2 - size / 2, MAP.x, MAP.x + MAP.width - size);
+  const vy = clamp((y0 + y1) / 2 - size / 2, MAP.y, MAP.y + MAP.height - size);
+
+  const svg = svgEl('svg', { viewBox: `${vx} ${vy} ${size} ${size}`, role: 'img', 'aria-label': 'Footprint on a world map' });
+  const clip = svgEl('clipPath', { id: 'world-clip' });
+  clip.append(svgEl('path', { d: world.outline }));
+  svg.append(clip, svgEl('path', { class: 'ocean', d: world.outline }));
+
+  const map = svgEl('g', { 'clip-path': 'url(#world-clip)' });
+  for (const d of world.land) map.append(svgEl('path', { class: 'land', d }));
+  for (const d of world.lakes) map.append(svgEl('path', { class: 'lake', d }));
+  for (const d of world.rivers) map.append(svgEl('path', { class: 'river', d, 'vector-effect': 'non-scaling-stroke' }));
+
+  // Parallels and meridians, and their degrees along the left and bottom edges.
+  const step = graticuleStep(size);
+  const fontSize = size * 0.045;
+  const labels = svgEl('g', { 'font-size': fontSize });
+  const label = (x, y, text) => {
+    const t = svgEl('text', { x, y });
+    t.textContent = `${text}°`;
+    labels.append(t);
+  };
+  for (let lat = -90 + step; lat < 90; lat += step) {
+    const line = [];
+    for (let lon = -180; lon <= 180; lon += 2) line.push(project(lon, lat));
+    map.append(svgEl('path', { class: 'graticule', d: pathFrom(line), 'vector-effect': 'non-scaling-stroke' }));
+    const y = line[0][1];
+    if (y > vy + fontSize && y < vy + size - fontSize * 1.5) label(vx + fontSize * 0.3, y - fontSize * 0.3, lat);
+  }
+  const bottomLat = latitudeAt(vy + size);
+  for (let lon = -180; lon <= 180; lon += step) {
+    const line = [];
+    for (let lat = -90; lat <= 90; lat += 1) line.push(project(lon, lat));
+    map.append(svgEl('path', { class: 'graticule', d: pathFrom(line), 'vector-effect': 'non-scaling-stroke' }));
+    const x = project(lon, bottomLat)[0];
+    if (x > vx + fontSize * 2 && x < vx + size - fontSize * 2) label(x + fontSize * 0.3, vy + size - fontSize * 0.4, lon);
+  }
+  svg.append(map);
+
+  const d = projected.map((ring) => pathFrom(ring) + 'Z').join('');
+  svg.append(svgEl('path', { class: 'footprint', d, 'fill-rule': 'evenodd', 'vector-effect': 'non-scaling-stroke' }));
+  // A footprint a few pixels across gets a ring, to be found at a glance.
+  if (extent < size * 0.08) {
+    svg.append(svgEl('circle', {
+      class: 'marker', cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, r: size * 0.07, 'vector-effect': 'non-scaling-stroke',
+    }));
+  }
+  svg.append(labels);
 
   const caption = `${round(s, 3)}°, ${round(w, 3)}° → ${round(n, 3)}°, ${round(e, 3)}°`;
   return el('figure', {}, svg, el('figcaption', {}, caption));

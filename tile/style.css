@@ -6,6 +6,9 @@
   --bg: #ffffff;
   --panel: #f4f6f9;
   --accent: #2563eb;
+  --water: #e3edf7;
+  --land: #c9cdc3;
+  --graticule: rgba(60, 80, 110, 0.18);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -17,6 +20,9 @@
     --bg: #1a1d23;
     --panel: #232731;
     --accent: #7aa2ff;
+    --water: #1d2a3a;
+    --land: #3c4240;
+    --graticule: rgba(200, 215, 235, 0.14);
   }
 }
 
@@ -74,9 +80,14 @@ header .sub {
   border-top: 1px solid var(--line);
 }
 
-svg .graticule { stroke: var(--line); stroke-width: 1; fill: none; }
-svg .footprint { stroke: var(--accent); stroke-width: 2; fill: var(--accent); fill-opacity: 0.18; stroke-linejoin: round; }
-svg text { fill: var(--muted); font-size: 11px; }
+svg .ocean { fill: var(--water); }
+svg .land { fill: var(--land); }
+svg .lake { fill: var(--water); }
+svg .river { fill: none; stroke: var(--water); stroke-width: 0.75; stroke-linecap: round; }
+svg .graticule { stroke: var(--graticule); stroke-width: 0.75; fill: none; }
+svg .footprint { stroke: var(--accent); stroke-width: 2; fill: var(--accent); fill-opacity: 0.25; stroke-linejoin: round; }
+svg .marker { stroke: var(--accent); stroke-width: 1.5; fill: none; stroke-dasharray: 4 3; }
+svg text { fill: var(--muted); }
 
 dl.props {
   display: grid;
