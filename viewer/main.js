@@ -6,7 +6,8 @@ import { tileLinks, linkPrompt } from '@dasl/tile-loader/link'
 
 // The CAR loader takes absolute URLs only.
 const TILE_URL = new URL('/matadisco-stac.tile', location.href).href
-const SAMPLE_RECORD = new URL('sample-record.json', import.meta.url).href
+// Loaded when the input is left blank: a Sentinel-2 L2A item from Earth Search.
+const SAMPLE_URI = 'at://did:plc:otu6ccrwycke33kl3h4yjhwn/cx.vmx.matadisco/3n4viwytmkzl5'
 
 const status = document.getElementById('status')
 const container = document.getElementById('tile')
@@ -39,8 +40,8 @@ async function getJson (url) {
 
 // Everything the tile needs, since it cannot fetch anything itself.
 async function buildPayload (recordUri) {
-  const record = recordUri ? await fetchAtRecord(recordUri) : await getJson(SAMPLE_RECORD)
-  const payload = { record, uri: recordUri || undefined }
+  const record = await fetchAtRecord(recordUri)
+  const payload = { record, uri: recordUri }
 
   const fetchItem = (async () => {
     try {
@@ -70,7 +71,8 @@ async function buildPayload (recordUri) {
 
 let current
 
-async function show (recordUri) {
+async function show (input) {
+  const recordUri = input || SAMPLE_URI
   status.textContent = 'Loading…'
   try {
     await current?.close()
@@ -87,7 +89,7 @@ async function show (recordUri) {
     container.append(frame)
     tileSize(tile, frame, { limits: { maxHeight: 2000 } })
     tileLinks(tile, { frame, open: linkPrompt(document.body) })
-    status.textContent = recordUri || 'Sample record (Sentinel-2 L2A from Earth Search)'
+    status.textContent = input ? recordUri : `Sample record: ${recordUri}`
   } catch (err) {
     console.error(err)
     status.textContent = `Error: ${err.message}`
