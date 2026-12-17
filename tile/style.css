@@ -49,7 +49,7 @@ header .sub {
 
 .visuals {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 2fr;
   gap: 10px;
   margin: 12px 0;
 }
@@ -73,6 +73,25 @@ header .sub {
   aspect-ratio: 1;
 }
 
+.visuals svg { aspect-ratio: 2 / 1; }
+
+figure.map { position: relative; }
+
+.map-button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+.map-button[hidden] { display: none; }
+
 .visuals figcaption {
   font-size: 0.75rem;
   color: var(--muted);
@@ -86,7 +105,10 @@ svg .lake { fill: var(--water); }
 svg .river { fill: none; stroke: var(--water); stroke-width: 0.75; stroke-linecap: round; }
 svg .graticule { stroke: var(--graticule); stroke-width: 0.75; fill: none; }
 svg .footprint { stroke: var(--accent); stroke-width: 2; fill: var(--accent); fill-opacity: 0.25; stroke-linejoin: round; }
-svg .marker { stroke: var(--accent); stroke-width: 1.5; fill: none; stroke-dasharray: 4 3; }
+svg .marker { stroke: var(--accent); stroke-width: 1.5; fill: none; stroke-dasharray: 4 3; pointer-events: none; }
+svg .marker.active { fill: transparent; pointer-events: all; cursor: zoom-in; }
+svg .marker.active:hover, svg .marker.active:focus-visible { stroke-width: 2.5; fill: var(--accent); fill-opacity: 0.12; outline: none; }
+svg .marker.hidden { display: none; }
 svg text { fill: var(--muted); }
 
 dl.props {

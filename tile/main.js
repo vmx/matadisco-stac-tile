@@ -15,8 +15,6 @@
 // Everything in the payload is untrusted: it is only ever put in the page as
 // text, and only http(s) URLs become links.
 
-import * as world from './world.js';
-
 const card = document.getElementById('card');
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -141,7 +139,7 @@ function footprintRings (item) {
 }
 
 // Equal Earth (Šavrič, Patterson, Jenny 2018), scaled as the world map in
-// world.js is: the equator spans x = -180…180, and y grows southwards.
+// world.svg is: the equator spans x = -180…180, and y grows southwards.
 const EE = { A1: 1.340264, A2: -0.081106, A3: 0.000893, A4: 0.003796 };
 const EE_SCALE = 180 / (2 * Math.sqrt(3) * Math.PI / (3 * EE.A1));
 const MAP = { x: -180, y: -87.6091, width: 360, height: 175.218 };
@@ -171,21 +169,38 @@ function pathFrom (points) {
   return 'M' + points.map(([x, y]) => `${round(x, 4)},${round(y, 4)}`).join('L');
 }
 
-function graticuleStep (size) {
-  if (size >= 120) return 30;
-  if (size >= 60) return 15;
-  if (size >= 30) return 10;
+// The map's paths, by id, from world.svg: they take their fill and stroke
+// from the <use> that shows them, so the tile's CSS styles them.
+const WORLD_SVG = 'world.svg';
+const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// The edge of the map: the meridians at -180° and 180°.
+function outlinePath () {
+  const edge = [];
+  for (let lat = -90; lat <= 90; lat += 1) edge.push(project(180, lat));
+  for (let lat = 90; lat >= -90; lat -= 1) edge.push(project(-180, lat));
+  return pathFrom(edge) + 'Z';
+}
+
+function graticuleStep (height) {
+  if (height >= 90) return 30;
+  if (height >= 45) return 15;
+  if (height >= 20) return 10;
   return 5;
 }
 
-// Footprint: the geometry on the Equal Earth world map of world.js, zoomed
-// to show where it is, with parallels and meridians for scale.
+function use (cls, id) {
+  return svgEl('use', { class: cls, href: `${WORLD_SVG}#${id}` });
+}
+
+// Footprint: the geometry on the Equal Earth world map of world.svg. It starts
+// with the whole world, where a ring shows where the footprint is; the ring
+// zooms in to it, and a button back out.
 function renderFootprint (item) {
   const rings = footprintRings(item);
   if (rings.length === 0) return null;
-  const pts = rings.flat();
   let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of pts) {
+  for (const [x, y] of rings.flat()) {
     w = Math.min(w, x); e = Math.max(e, x);
     s = Math.min(s, y); n = Math.max(n, y);
   }
@@ -195,63 +210,139 @@ function renderFootprint (item) {
     x0 = Math.min(x0, x); x1 = Math.max(x1, x);
     y0 = Math.min(y0, y); y1 = Math.max(y1, y);
   }
-
-  // A square view around the footprint: six times its size, from a region
-  // (24 units, some 2,500 km) up to the height of the whole map.
+  const center = [(x0 + x1) / 2, (y0 + y1) / 2];
   const extent = Math.max(x1 - x0, y1 - y0);
-  const size = Math.min(Math.max(extent * 6, 24), MAP.height);
+
+  // Views are 2:1, as the panel is. The world, and around the footprint:
+  // five times its size, from a region (some 1,300 km high) up to the world.
   const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
-  const vx = clamp((x0 + x1) / 2 - size / 2, MAP.x, MAP.x + MAP.width - size);
-  const vy = clamp((y0 + y1) / 2 - size / 2, MAP.y, MAP.y + MAP.height - size);
-
-  const svg = svgEl('svg', { viewBox: `${vx} ${vy} ${size} ${size}`, role: 'img', 'aria-label': 'Footprint on a world map' });
-  const clip = svgEl('clipPath', { id: 'world-clip' });
-  clip.append(svgEl('path', { d: world.outline }));
-  svg.append(clip, svgEl('path', { class: 'ocean', d: world.outline }));
-
-  const map = svgEl('g', { 'clip-path': 'url(#world-clip)' });
-  for (const d of world.land) map.append(svgEl('path', { class: 'land', d }));
-  for (const d of world.lakes) map.append(svgEl('path', { class: 'lake', d }));
-  for (const d of world.rivers) map.append(svgEl('path', { class: 'river', d, 'vector-effect': 'non-scaling-stroke' }));
-
-  // Parallels and meridians, and their degrees along the left and bottom edges.
-  const step = graticuleStep(size);
-  const fontSize = size * 0.045;
-  const labels = svgEl('g', { 'font-size': fontSize });
-  const label = (x, y, text) => {
-    const t = svgEl('text', { x, y });
-    t.textContent = `${text}°`;
-    labels.append(t);
+  const worldView = { x: MAP.x, y: MAP.y, w: MAP.width, h: MAP.height };
+  let h = clamp(extent * 5, 12, MAP.height);
+  let wv = Math.min(h * 2, MAP.width);
+  h = wv / 2;
+  const zoomedView = {
+    x: clamp(center[0] - wv / 2, MAP.x, MAP.x + MAP.width - wv),
+    y: clamp(center[1] - h / 2, MAP.y, MAP.y + MAP.height - h),
+    w: wv,
+    h,
   };
-  for (let lat = -90 + step; lat < 90; lat += step) {
-    const line = [];
-    for (let lon = -180; lon <= 180; lon += 2) line.push(project(lon, lat));
-    map.append(svgEl('path', { class: 'graticule', d: pathFrom(line), 'vector-effect': 'non-scaling-stroke' }));
-    const y = line[0][1];
-    if (y > vy + fontSize && y < vy + size - fontSize * 1.5) label(vx + fontSize * 0.3, y - fontSize * 0.3, lat);
-  }
-  const bottomLat = latitudeAt(vy + size);
-  for (let lon = -180; lon <= 180; lon += step) {
-    const line = [];
-    for (let lat = -90; lat <= 90; lat += 1) line.push(project(lon, lat));
-    map.append(svgEl('path', { class: 'graticule', d: pathFrom(line), 'vector-effect': 'non-scaling-stroke' }));
-    const x = project(lon, bottomLat)[0];
-    if (x > vx + fontSize * 2 && x < vx + size - fontSize * 2) label(x + fontSize * 0.3, vy + size - fontSize * 0.4, lon);
-  }
-  svg.append(map);
 
-  const d = projected.map((ring) => pathFrom(ring) + 'Z').join('');
-  svg.append(svgEl('path', { class: 'footprint', d, 'fill-rule': 'evenodd', 'vector-effect': 'non-scaling-stroke' }));
-  // A footprint a few pixels across gets a ring, to be found at a glance.
-  if (extent < size * 0.08) {
-    svg.append(svgEl('circle', {
-      class: 'marker', cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, r: size * 0.07, 'vector-effect': 'non-scaling-stroke',
-    }));
-  }
-  svg.append(labels);
+  const outline = outlinePath();
+  const svg = svgEl('svg', { role: 'img', 'aria-label': 'Footprint on a world map' });
+  const clip = svgEl('clipPath', { id: 'world-clip' });
+  clip.append(svgEl('path', { d: outline }));
+  const map = svgEl('g', { 'clip-path': 'url(#world-clip)' });
+  const grid = svgEl('g', { class: 'grid' });
+  map.append(use('land', 'land'), use('lake', 'lakes'), use('river', 'rivers'), grid);
+  const footprint = svgEl('path', {
+    class: 'footprint', d: projected.map((ring) => pathFrom(ring) + 'Z').join(''),
+    'fill-rule': 'evenodd', 'vector-effect': 'non-scaling-stroke',
+  });
+  const marker = svgEl('circle', {
+    class: 'marker', cx: center[0], cy: center[1], 'vector-effect': 'non-scaling-stroke',
+    tabindex: '0', role: 'button', 'aria-label': 'Zoom to the footprint',
+  });
+  const markerTitle = svgEl('title');
+  markerTitle.textContent = 'Zoom to the footprint';
+  marker.append(markerTitle);
+  const labels = svgEl('g', { class: 'labels' });
+  svg.append(clip, svgEl('path', { class: 'ocean', d: outline }), map, footprint, marker, labels);
 
-  const caption = `${round(s, 3)}°, ${round(w, 3)}° → ${round(n, 3)}°, ${round(e, 3)}°`;
-  return el('figure', {}, svg, el('figcaption', {}, caption));
+  const worldButton = el('button', { type: 'button', class: 'map-button', hidden: '' }, 'World');
+  const figure = el('figure', { class: 'map' }, svg, worldButton,
+    el('figcaption', {}, `${round(s, 3)}°, ${round(w, 3)}° → ${round(n, 3)}°, ${round(e, 3)}°`));
+
+  let view = worldView;
+  let zoomed = false;
+
+  // What depends on the view but not on each frame: parallels, meridians and
+  // their degrees, along the left and bottom edges when zoomed in.
+  function drawGrid () {
+    const step = graticuleStep(view.h);
+    const fontSize = view.h * 0.075;
+    const lines = [];
+    labels.replaceChildren();
+    labels.setAttribute('font-size', fontSize);
+    const label = (x, y, text) => {
+      const t = svgEl('text', { x, y });
+      t.textContent = `${text}°`;
+      labels.append(t);
+    };
+    for (let lat = -90 + step; lat < 90; lat += step) {
+      const line = [];
+      for (let lon = -180; lon <= 180; lon += 2) line.push(project(lon, lat));
+      lines.push(pathFrom(line));
+      const y = line[0][1];
+      if (zoomed && y > view.y + fontSize && y < view.y + view.h - fontSize * 1.5) {
+        label(view.x + fontSize * 0.3, y - fontSize * 0.3, lat);
+      }
+    }
+    const bottomLat = latitudeAt(view.y + view.h);
+    for (let lon = -180 + step; lon < 180; lon += step) {
+      const line = [];
+      for (let lat = -90; lat <= 90; lat += 1) line.push(project(lon, lat));
+      lines.push(pathFrom(line));
+      const x = project(lon, bottomLat)[0];
+      if (zoomed && x > view.x + fontSize * 2 && x < view.x + view.w - fontSize * 2) {
+        label(x + fontSize * 0.3, view.y + view.h - fontSize * 0.4, lon);
+      }
+    }
+    grid.replaceChildren(svgEl('path', { class: 'graticule', d: lines.join(''), 'vector-effect': 'non-scaling-stroke' }));
+  }
+
+  // What follows each frame: the view box, and the ring, which keeps its size
+  // on the screen. Zoomed in, a footprint big enough to see needs no ring.
+  function place (v) {
+    svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+    marker.setAttribute('r', v.h * 0.09);
+  }
+
+  function finish () {
+    place(view);
+    marker.classList.toggle('hidden', zoomed && extent >= view.h * 0.1);
+    marker.classList.toggle('active', !zoomed);
+    worldButton.hidden = !zoomed;
+    drawGrid();
+  }
+
+  let animation = 0;
+  function goTo (target, zoom) {
+    const from = view;
+    view = target;
+    zoomed = zoom;
+    cancelAnimationFrame(animation);
+    labels.replaceChildren();
+    if (REDUCED_MOTION.matches) return finish();
+    // Interpolated on a log scale for the size, so the zoom feels even.
+    const start = performance.now();
+    const ms = 600;
+    const step = (now) => {
+      const t = Math.min((now - start) / ms, 1);
+      const k = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+      const hh = Math.exp(Math.log(from.h) + (Math.log(target.h) - Math.log(from.h)) * k);
+      const f = (from.h - hh) / (from.h - target.h || 1);
+      const cx = from.x + from.w / 2 + (target.x + target.w / 2 - from.x - from.w / 2) * f;
+      const cy = from.y + from.h / 2 + (target.y + target.h / 2 - from.y - from.h / 2) * f;
+      const ww = hh * (from.w / from.h + (target.w / target.h - from.w / from.h) * f);
+      place({ x: cx - ww / 2, y: cy - hh / 2, w: ww, h: hh });
+      if (t < 1) animation = requestAnimationFrame(step);
+      else finish();
+    };
+    animation = requestAnimationFrame(step);
+  }
+
+  const zoomIn = () => { if (!zoomed) goTo(zoomedView, true); };
+  marker.addEventListener('click', zoomIn);
+  marker.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); zoomIn(); }
+  });
+  worldButton.addEventListener('click', () => {
+    goTo(worldView, false);
+    marker.focus();
+  });
+
+  finish();
+  return figure;
 }
 
 function renderProperties (props) {
