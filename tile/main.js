@@ -238,13 +238,13 @@ function renderFootprint (item) {
     class: 'footprint', d: projected.map((ring) => pathFrom(ring) + 'Z').join(''),
     'fill-rule': 'evenodd', 'vector-effect': 'non-scaling-stroke',
   });
-  const marker = svgEl('circle', {
-    class: 'marker', cx: center[0], cy: center[1], 'vector-effect': 'non-scaling-stroke',
-    tabindex: '0', role: 'button', 'aria-label': 'Zoom to the footprint',
-  });
+  // The ring, and around it a larger circle that takes no paint, for a finger.
+  const marker = svgEl('g', { class: 'marker', tabindex: '0', role: 'button', 'aria-label': 'Zoom to the footprint' });
   const markerTitle = svgEl('title');
   markerTitle.textContent = 'Zoom to the footprint';
-  marker.append(markerTitle);
+  const ring = svgEl('circle', { class: 'ring', cx: center[0], cy: center[1], 'vector-effect': 'non-scaling-stroke' });
+  const hit = svgEl('circle', { class: 'hit', cx: center[0], cy: center[1] });
+  marker.append(markerTitle, hit, ring);
   const labels = svgEl('g', { class: 'labels' });
   svg.append(clip, svgEl('path', { class: 'ocean', d: outline }), map, footprint, marker, labels);
 
@@ -255,11 +255,19 @@ function renderFootprint (item) {
   let view = worldView;
   let zoomed = false;
 
+  // Screen pixels per map unit in a view: what keeps the ring, its target and
+  // the labels the same size on a phone as on a desktop. (The view box meets
+  // the panel, so the smaller of the two scales is the one in force.)
+  function pixels (v) {
+    const box = svg.getBoundingClientRect();
+    return box.width ? Math.min(box.width / v.w, box.height / v.h) : 300 / v.w;
+  }
+
   // What depends on the view but not on each frame: parallels, meridians and
   // their degrees, along the left and bottom edges when zoomed in.
   function drawGrid () {
     const step = graticuleStep(view.h);
-    const fontSize = view.h * 0.075;
+    const fontSize = 11 / pixels(view);
     const lines = [];
     labels.replaceChildren();
     labels.setAttribute('font-size', fontSize);
@@ -294,7 +302,9 @@ function renderFootprint (item) {
   // on the screen. Zoomed in, a footprint big enough to see needs no ring.
   function place (v) {
     svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
-    marker.setAttribute('r', v.h * 0.09);
+    const px = pixels(v);
+    ring.setAttribute('r', 14 / px);
+    hit.setAttribute('r', 24 / px);
   }
 
   function finish () {
@@ -311,6 +321,7 @@ function renderFootprint (item) {
     view = target;
     zoomed = zoom;
     cancelAnimationFrame(animation);
+    animation = 0;
     labels.replaceChildren();
     if (REDUCED_MOTION.matches) return finish();
     // Interpolated on a log scale for the size, so the zoom feels even.
@@ -326,7 +337,7 @@ function renderFootprint (item) {
       const ww = hh * (from.w / from.h + (target.w / target.h - from.w / from.h) * f);
       place({ x: cx - ww / 2, y: cy - hh / 2, w: ww, h: hh });
       if (t < 1) animation = requestAnimationFrame(step);
-      else finish();
+      else { animation = 0; finish(); }
     };
     animation = requestAnimationFrame(step);
   }
@@ -340,6 +351,15 @@ function renderFootprint (item) {
     goTo(worldView, false);
     marker.focus();
   });
+
+  // A new width (a phone turned, a window resized) changes the scale.
+  let lastWidth = 0;
+  new ResizeObserver(([entry]) => {
+    const width = Math.round(entry.contentRect.width);
+    if (width === lastWidth || animation) return;
+    lastWidth = width;
+    finish();
+  }).observe(svg);
 
   finish();
   return figure;

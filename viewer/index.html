@@ -2,13 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Matadisco STAC tile viewer</title>
     <style>
       body { font: 14px/1.4 system-ui, sans-serif; margin: 20px; }
-      form { display: flex; gap: 6px; margin-bottom: 8px; max-width: 760px; }
-      form input { flex: 1; padding: 4px 6px; }
-      #status { color: #666; margin: 0 0 12px; }
-      #tile iframe { border: 1px solid #ccc; border-radius: 8px; }
+      @media (max-width: 480px) { body { margin: 10px; } }
+      form { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; max-width: 760px; }
+      form input { flex: 1 1 260px; min-width: 0; padding: 6px; font: inherit; }
+      form button { padding: 6px 10px; font: inherit; }
+      #status { color: #666; margin: 0 0 12px; overflow-wrap: anywhere; }
+      #tile iframe { border: 1px solid #ccc; border-radius: 8px; max-width: 100%; }
     </style>
     <script type="module" src="main.js"></script>
   </head>
