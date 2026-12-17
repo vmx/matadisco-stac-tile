@@ -1,4 +1,12 @@
 {
+  "name": "matadisco-stac-tile",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "atile bundle ./tile ./matadisco-stac.tile",
+    "tile-server": "tiles-loading-server localhost 8080",
+    "dev": "vite"
+  },
   "devDependencies": {
     "@dasl/atile": "^3.2.0",
     "@dasl/tile-server": "^4.5.0",

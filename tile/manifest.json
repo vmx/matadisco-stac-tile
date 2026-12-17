@@ -1,1 +1,5 @@
-{"name":"The Hello Tile"}
+{
+  "name": "Matadisco STAC",
+  "description": "Renders a Matadisco record that points to a STAC item: preview, footprint, key properties and assets.",
+  "sizing": { "width": 520, "fit": "height" }
+}

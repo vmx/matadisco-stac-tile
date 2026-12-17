@@ -1,0 +1,9 @@
+{
+  "$type": "cx.vmx.matadisco",
+  "resource": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_36NVK_20261216_0_L2A",
+  "preview": {
+    "url": "https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2A_36NVK_20261216_0_L2A/thumbnail",
+    "mimeType": "image/jpeg"
+  },
+  "publishedAt": "2026-12-16T15:18:27.457Z"
+}
