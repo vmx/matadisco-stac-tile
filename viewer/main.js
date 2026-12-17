@@ -6,7 +6,7 @@ import { tileLinks, linkPrompt } from '@dasl/tile-loader/link'
 
 // The CAR loader takes absolute URLs only.
 const TILE_URL = new URL('/matadisco-stac.tile', location.href).href
-// Loaded when the input is left blank: a Sentinel-2 L2A item from Earth Search.
+// What "Load sample" loads: a Sentinel-2 L2A item from Earth Search.
 const SAMPLE_URI = 'at://did:plc:otu6ccrwycke33kl3h4yjhwn/cx.vmx.matadisco/3n4viwytmkzl5'
 
 const status = document.getElementById('status')
@@ -71,8 +71,7 @@ async function buildPayload (recordUri) {
 
 let current
 
-async function show (input) {
-  const recordUri = input || SAMPLE_URI
+async function show (recordUri) {
   status.textContent = 'Loading…'
   try {
     await current?.close()
@@ -89,7 +88,7 @@ async function show (input) {
     container.append(frame)
     tileSize(tile, frame, { limits: { maxHeight: 2000 } })
     tileLinks(tile, { frame, open: linkPrompt(document.body) })
-    status.textContent = input ? recordUri : `Sample record: ${recordUri}`
+    status.textContent = recordUri
   } catch (err) {
     console.error(err)
     status.textContent = `Error: ${err.message}`
@@ -99,13 +98,23 @@ async function show (input) {
 form.addEventListener('submit', (ev) => {
   ev.preventDefault()
   const uri = form.record.value.trim()
+  if (!uri) return
   const url = new URL(location.href)
-  if (uri) url.searchParams.set('record', uri)
-  else url.searchParams.delete('record')
+  url.searchParams.set('record', uri)
   history.replaceState(null, '', url)
   show(uri)
 })
 
-const initial = new URLSearchParams(location.search).get('record') ?? ''
-form.record.value = initial
-show(initial)
+form.sample.addEventListener('click', () => {
+  form.record.value = SAMPLE_URI
+  form.requestSubmit()
+})
+
+// Only a record named in the page's address loads by itself.
+const initial = new URLSearchParams(location.search).get('record')?.trim()
+if (initial) {
+  form.record.value = initial
+  show(initial)
+} else {
+  status.textContent = 'Enter the at:// URI of a Matadisco record, or load the sample.'
+}

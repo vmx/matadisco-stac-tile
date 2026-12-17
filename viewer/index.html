@@ -14,8 +14,9 @@
   </head>
   <body>
     <form id="load">
-      <input name="record" placeholder="at://did:…/cx.vmx.matadisco/… (empty: a sample STAC record)">
+      <input name="record" required placeholder="at://did:…/cx.vmx.matadisco/…">
       <button>Load</button>
+      <button type="button" name="sample">Load sample</button>
     </form>
     <p id="status"></p>
     <div id="tile"></div>
