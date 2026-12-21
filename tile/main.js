@@ -121,21 +121,48 @@ async function renderPreview (blob, caption) {
   return el('figure', {}, canvas, el('figcaption', {}, caption));
 }
 
-// The rings of a GeoJSON Polygon or MultiPolygon, or the bbox as a ring.
-function footprintRings (item) {
+// The polygons of a GeoJSON Polygon or MultiPolygon, or of the bbox, each an
+// outer ring and its holes. A polygon whose outer ring is broken is left out;
+// so are broken holes. A bbox across the antimeridian (west > east) is split
+// in two at it, as GeoJSON splits geometries.
+function footprintPolygons (item) {
   const g = item.geometry;
-  const valid = (ring) => Array.isArray(ring) && ring.every((p) => Array.isArray(p) &&
-    Number.isFinite(p[0]) && Number.isFinite(p[1]));
-  if (g?.type === 'Polygon' && Array.isArray(g.coordinates)) return g.coordinates.filter(valid);
-  if (g?.type === 'MultiPolygon' && Array.isArray(g.coordinates)) {
-    return g.coordinates.flatMap((poly) => Array.isArray(poly) ? poly.filter(valid) : []);
-  }
+  const valid = (ring) => Array.isArray(ring) && ring.length >= 4 && ring.every((p) =>
+    Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  const polygon = (rings) => Array.isArray(rings) && valid(rings[0])
+    ? [[rings[0], ...rings.slice(1).filter(valid)]]
+    : [];
+  if (g?.type === 'Polygon') return polygon(g.coordinates);
+  if (g?.type === 'MultiPolygon' && Array.isArray(g.coordinates)) return g.coordinates.flatMap(polygon);
   const b = item.bbox;
   if (Array.isArray(b) && b.length >= 4 && b.every(Number.isFinite)) {
     const [w, s, e, n] = b.length === 6 ? [b[0], b[1], b[3], b[4]] : b;
-    return [[[w, s], [e, s], [e, n], [w, n], [w, s]]];
+    const box = (w, e) => [[[w, s], [e, s], [e, n], [w, n], [w, s]]];
+    return w > e ? [box(w, 180), box(-180, e)] : [box(w, e)];
   }
   return [];
+}
+
+// How far east to move each polygon (0° or 360°) so that a footprint split at
+// the antimeridian is in one piece: the widest gap between the polygons'
+// longitudes is the one the footprint does not cover. A polygon as wide as a
+// hemisphere is not one of a split, so it moves nothing.
+function antimeridianShifts (polygons) {
+  const spans = polygons.map((rings) => {
+    const lons = rings[0].map(([lon]) => lon);
+    return [Math.min(...lons), Math.max(...lons)];
+  });
+  const none = polygons.map(() => 0);
+  if (spans.some(([w, e]) => e - w >= 180)) return none;
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+  let reach = sorted[0][1];
+  let gap = sorted[0][0] + 360 - Math.max(...spans.map(([, e]) => e)); // across ±180°
+  let cut = null;
+  for (const [w, e] of sorted.slice(1)) {
+    if (w - reach > gap) { gap = w - reach; cut = reach; }
+    reach = Math.max(reach, e);
+  }
+  return cut === null ? none : spans.map(([, e]) => e <= cut ? 360 : 0);
 }
 
 // Equal Earth (Šavrič, Patterson, Jenny 2018), scaled as the world map in
@@ -197,20 +224,30 @@ function use (cls, id) {
 // with the whole world, where a ring shows where the footprint is; the ring
 // zooms in to it, and a button back out.
 function renderFootprint (item) {
-  const rings = footprintRings(item);
-  if (rings.length === 0) return null;
+  const polygons = footprintPolygons(item);
+  if (polygons.length === 0) return null;
+  const rings = polygons.flat();
+  // Where and how big the footprint is comes from it in one piece; the map
+  // draws it as it is, on both sides of the antimeridian if it is split.
+  const shifts = antimeridianShifts(polygons);
+  const whole = polygons.flatMap((poly, i) => poly.flatMap((ring) =>
+    ring.map(([lon, lat]) => [lon + shifts[i], lat])));
   let [w, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of rings.flat()) {
+  for (const [x, y] of whole) {
     w = Math.min(w, x); e = Math.max(e, x);
     s = Math.min(s, y); n = Math.max(n, y);
   }
+  if (e > 180) e -= 360;
   const projected = rings.map((ring) => ring.map(([lon, lat]) => project(lon, lat)));
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const [x, y] of projected.flat()) {
+  for (const [x, y] of whole.map(([lon, lat]) => project(lon, lat))) {
     x0 = Math.min(x0, x); x1 = Math.max(x1, x);
     y0 = Math.min(y0, y); y1 = Math.max(y1, y);
   }
   const center = [(x0 + x1) / 2, (y0 + y1) / 2];
+  // Past the eastern edge, the centre is a whole turn (twice the edge) back.
+  const edge = project(180, latitudeAt(center[1]))[0];
+  if (center[0] > edge) center[0] -= 2 * edge;
   const extent = Math.max(x1 - x0, y1 - y0);
 
   // Views are 2:1, as the panel is. The world, and around the footprint:
@@ -308,10 +345,13 @@ function renderFootprint (item) {
   }
 
   function finish () {
+    const focused = document.activeElement === marker;
     place(view);
     marker.classList.toggle('hidden', zoomed && extent >= view.h * 0.1);
     marker.classList.toggle('active', !zoomed);
     worldButton.hidden = !zoomed;
+    // The marker hides when zoomed in; the way back out takes its focus.
+    if (focused && marker.classList.contains('hidden')) worldButton.focus();
     drawGrid();
   }
 
@@ -320,6 +360,8 @@ function renderFootprint (item) {
     const from = view;
     view = target;
     zoomed = zoom;
+    // Shown at once on the way out, so that it can take the focus.
+    if (!zoom) marker.classList.remove('hidden');
     cancelAnimationFrame(animation);
     animation = 0;
     labels.replaceChildren();
