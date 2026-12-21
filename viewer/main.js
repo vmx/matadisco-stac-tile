@@ -23,13 +23,24 @@ async function fetchAtRecord (uri) {
   if (!m) throw new Error(`Not an at:// record URI: ${uri}`)
   const [, did, collection, rkey] = m
   const doc = did.startsWith('did:web:')
-    ? await getJson(`https://${did.slice(8)}/.well-known/did.json`)
+    ? await getJson(didWebUrl(did))
     : await getJson(`https://plc.directory/${did}`)
-  const pds = doc.service?.find((s) => s.id.endsWith('#atproto_pds'))?.serviceEndpoint
-  if (!pds) throw new Error(`No PDS for ${did}`)
+  const services = Array.isArray(doc?.service) ? doc.service : []
+  const pds = services.find((s) => typeof s?.id === 'string' && s.id.endsWith('#atproto_pds'))?.serviceEndpoint
+  if (typeof pds !== 'string' || !pds) throw new Error(`No PDS for ${did}`)
   const params = new URLSearchParams({ repo: did, collection, rkey })
-  const { value } = await getJson(`${pds}/xrpc/com.atproto.repo.getRecord?${params}`)
+  const { value } = await getJson(`${pds.replace(/\/+$/, '')}/xrpc/com.atproto.repo.getRecord?${params}`)
   return value
+}
+
+// Where a did:web document lives: colons separate the path, and a port's
+// colon is percent-encoded (did:web:localhost%3A3000).
+function didWebUrl (did) {
+  const [host, ...path] = did.slice('did:web:'.length).split(':')
+  const origin = `https://${decodeURIComponent(host)}`
+  return path.length
+    ? `${origin}/${path.map(decodeURIComponent).join('/')}/did.json`
+    : `${origin}/.well-known/did.json`
 }
 
 async function getJson (url) {
@@ -70,15 +81,36 @@ async function buildPayload (recordUri) {
 }
 
 let current
+// Counts the loads, so that one a newer load has overtaken shows nothing.
+let latest = 0
+
+async function closeTile (tile) {
+  try {
+    await tile?.close()
+  } catch (err) {
+    console.warn('Could not close the tile', err)
+  }
+}
 
 async function show (recordUri) {
+  const id = ++latest
   status.textContent = 'Loading…'
+  const previous = current
+  current = undefined
+  container.replaceChildren()
+  let tile
   try {
-    await current?.close()
-    container.replaceChildren()
+    await closeTile(previous)
 
-    const [tile, payload] = await Promise.all([tiles.loadTile(TILE_URL), buildPayload(recordUri)])
+    // Settled, not all: the tile may load even when the payload fails, and
+    // then it must be closed.
+    const [loaded, built] = await Promise.allSettled([tiles.loadTile(TILE_URL), buildPayload(recordUri)])
+    if (loaded.status === 'fulfilled') tile = loaded.value
+    if (id !== latest) return closeTile(tile)
+    if (loaded.status === 'rejected') throw loaded.reason
     if (!tile) throw new Error(`No loader could load ${TILE_URL}`)
+    if (built.status === 'rejected') throw built.reason
+    const payload = built.value
     current = tile
 
     const data = tileData(tile)
@@ -90,6 +122,9 @@ async function show (recordUri) {
     tileLinks(tile, { frame, open: linkPrompt(document.body) })
     status.textContent = recordUri
   } catch (err) {
+    // A tile shown already is closed by the next load.
+    if (tile !== current) await closeTile(tile)
+    if (id !== latest) return
     console.error(err)
     status.textContent = `Error: ${err.message}`
   }
