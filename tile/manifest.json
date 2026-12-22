@@ -1,5 +1,6 @@
 {
   "name": "Matadisco STAC",
   "description": "Renders a Matadisco record that points to a STAC item: preview, footprint, key properties and assets.",
+  "icons": [{ "src": "/icon.svg", "sizes": "any" }],
   "sizing": { "width": 520, "fit": "height" }
 }
