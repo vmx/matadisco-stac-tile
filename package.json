@@ -1,6 +1,7 @@
 {
   "name": "matadisco-stac-tile",
   "private": true,
+  "license": "Apache-2.0 OR MIT",
   "type": "module",
   "scripts": {
     "build": "atile bundle ./tile ./matadisco-stac.tile",
